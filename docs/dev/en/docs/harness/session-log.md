@@ -25,6 +25,8 @@ A pause receipt acknowledges intent. After observing `PAUSED`, call `turn.resume
 
 `ThreadKey(userId, agentId, sessionId, threadId)` identifies the context. Preserve this identity and its storage namespace. Threads in one Session have independent working state and journals. Applications coordinate concurrent direct calls on the same Thread; Durable provides persistent FIFO and ownership.
 
+For `HarnessAgent.call`, `streamEvents`, and `clearContext`, an explicit, non-blank `RuntimeContext.sessionId` takes precedence. Otherwise, the agent uses the builder's `defaultSessionId`, falling back to the agent name when the builder has no default.
+
 ```java
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.journal.JournalProjection;

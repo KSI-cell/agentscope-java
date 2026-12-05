@@ -25,6 +25,8 @@ turn.pause("request-3");
 
 Thread 身份为 `ThreadKey(userId, agentId, sessionId, threadId)`。保存身份及底层存储 namespace；同 Session 下不同 Thread 的工作状态和日志独立。直接调用同一 Thread 的并发请求需要应用协调；Durable 提供持久 FIFO 和执行所有权。
 
+`HarnessAgent.call`、`streamEvents` 和 `clearContext` 优先使用 `RuntimeContext` 中显式传入且非空白的 `sessionId`。调用方省略该值或传入空白时，使用构建器配置的 `defaultSessionId`。未配置默认会话 ID 时使用 Agent 名称。
+
 ```java
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.journal.JournalProjection;
