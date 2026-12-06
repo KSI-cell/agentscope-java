@@ -357,6 +357,11 @@ HTTP 服务可以挂载 `DurableRuntimeHandler(api, authorizer)` 和
 fork 分别授权源与目标。公开 handler 只接受用户操作，拒绝 claim/commit/原生状态等内部操作。
 其他 Web 框架可直接调用 Runtime；HTTP 并非必选组件。
 
+HTTP `submit` 可以用 `Idempotency-Key` 请求头代替 `payload.requestId`，也可以在两处传相同的值。
+请求头只能有一个值，且不能是空白或包含逗号。请求头无效或两处值不一致时返回 HTTP 400。
+用相同的键、Session、Thread 和输入重试会返回原受理回执。同一个 Thread 内用原键提交不同输入时返回
+HTTP 409。用回执里的 `turnId` 调用 `getTurn`，可读取当前状态或最终结果。持久化后端可跨进程重启保留回执。
+
 ```java
 import io.agentscope.extensions.durable.http.DurableHttp;
 import java.net.URI;

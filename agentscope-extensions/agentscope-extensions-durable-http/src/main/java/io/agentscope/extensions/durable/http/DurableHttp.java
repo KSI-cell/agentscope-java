@@ -17,6 +17,7 @@
 package io.agentscope.extensions.durable.http;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.HttpExchange;
 import io.agentscope.durable.DurableException;
 import io.agentscope.durable.DurableJson;
@@ -33,6 +34,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Base64;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -216,14 +218,54 @@ public final class DurableHttp implements Function<DurableProtocol.Request, Json
     }
 
     static JsonNode request(HttpExchange exchange, Endpoint endpoint) throws IOException {
-        if (!"POST".equals(exchange.getRequestMethod()))
-            throw new DurableException(DurableException.Code.INVALID, "POST required");
-        byte[] bytes = exchange.getRequestBody().readNBytes(MAX_REQUEST_BYTES + 1);
-        if (bytes.length > MAX_REQUEST_BYTES)
-            throw new DurableException(DurableException.Code.INVALID, "Request exceeds size limit");
-        var body = DurableJson.parse(new String(bytes, StandardCharsets.UTF_8));
+        var body = parseRequest(readRequest(exchange));
         DurableProtocol.validateRequest(endpoint, body);
         return body;
+    }
+
+    static DurableProtocol.Request userRequest(HttpExchange exchange) throws IOException {
+        return parseUserRequest(
+                readRequest(exchange), exchange.getRequestHeaders().get("Idempotency-Key"));
+    }
+
+    /**
+     * Parses a public HTTP request, using Idempotency-Key as the submit requestId.
+     *
+     * @param bytes request body
+     * @param idempotencyKeys header values, or null if the header is absent
+     */
+    public static DurableProtocol.Request parseUserRequest(
+            byte[] bytes, List<String> idempotencyKeys) {
+        var body = parseRequest(bytes);
+        if (idempotencyKeys != null
+                && !idempotencyKeys.isEmpty()
+                && "submit".equals(body.path("operation").asText())
+                && body.get("payload") instanceof ObjectNode payload) {
+            String key = idempotencyKeys.get(0);
+            if (idempotencyKeys.size() != 1 || key.isBlank() || key.indexOf(',') >= 0)
+                throw new DurableException(
+                        DurableException.Code.INVALID,
+                        "Expected one non-blank Idempotency-Key without commas");
+            var requestId = payload.get("requestId");
+            if (requestId == null) payload.put("requestId", key);
+            else if (!key.equals(requestId.textValue()))
+                throw new DurableException(
+                        DurableException.Code.INVALID, "Idempotency-Key must match requestId");
+        }
+        DurableProtocol.validateRequest(Endpoint.USER, body);
+        return DurableJson.convert(body, DurableProtocol.Request.class);
+    }
+
+    private static byte[] readRequest(HttpExchange exchange) throws IOException {
+        if (!"POST".equals(exchange.getRequestMethod()))
+            throw new DurableException(DurableException.Code.INVALID, "POST required");
+        return exchange.getRequestBody().readNBytes(MAX_REQUEST_BYTES + 1);
+    }
+
+    private static JsonNode parseRequest(byte[] bytes) {
+        if (bytes.length > MAX_REQUEST_BYTES)
+            throw new DurableException(DurableException.Code.INVALID, "Request exceeds size limit");
+        return DurableJson.parse(new String(bytes, StandardCharsets.UTF_8));
     }
 
     static void result(HttpExchange exchange, Object result) throws IOException {

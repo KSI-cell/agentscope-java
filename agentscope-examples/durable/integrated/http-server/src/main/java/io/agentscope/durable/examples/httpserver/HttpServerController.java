@@ -70,12 +70,8 @@ final class HttpServerController {
             path = "/api",
             consumes = MediaType.APPLICATION_JSON_VALUE,
             produces = MediaType.APPLICATION_JSON_VALUE)
-    ResponseEntity<byte[]> invoke(@RequestBody byte[] bytes) {
-        if (bytes.length > DurableHttp.MAX_REQUEST_BYTES)
-            throw new DurableException(DurableException.Code.INVALID, "Request exceeds size limit");
-        var envelope = DurableJson.parse(new String(bytes, StandardCharsets.UTF_8));
-        DurableProtocol.validateRequest(DurableProtocol.Endpoint.USER, envelope);
-        var request = DurableJson.convert(envelope, DurableProtocol.Request.class);
+    ResponseEntity<byte[]> invoke(@RequestBody byte[] bytes, @RequestHeader HttpHeaders headers) {
+        var request = DurableHttp.parseUserRequest(bytes, headers.get("Idempotency-Key"));
         authorize(request);
         return json(
                 HttpStatus.OK,

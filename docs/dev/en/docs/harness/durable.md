@@ -414,6 +414,13 @@ for HTTP. The authorizer checks trusted identity, namespace and Session, includi
 fork source and target. The public handler rejects claim/commit/native-state operations.
 Other Web frameworks can call Runtime directly; HTTP is optional.
 
+For HTTP `submit`, send `Idempotency-Key` in place of `payload.requestId`, or send the same
+value in both. Supply one non-blank, comma-free header value. A mismatched or invalid header
+returns HTTP 400. Retry with the same key, Session, Thread and input to get the original
+submission receipt. A changed input under the same key in that Thread returns HTTP 409.
+Use the receipt's `turnId` with `getTurn` to read the current status or terminal outcome.
+Use a persistent backend to keep receipts across process restarts.
+
 ```java
 import io.agentscope.extensions.durable.http.DurableHttp;
 import java.net.URI;

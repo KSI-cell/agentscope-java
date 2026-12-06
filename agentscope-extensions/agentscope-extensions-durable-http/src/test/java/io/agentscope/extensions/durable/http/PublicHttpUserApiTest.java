@@ -15,26 +15,105 @@
  */
 package io.agentscope.extensions.durable.http;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.HttpServer;
+import io.agentscope.durable.DurableJson;
+import io.agentscope.durable.DurableMessages.Input;
 import io.agentscope.durable.DurableRuntime;
+import io.agentscope.durable.DurableTypes.TurnStatus;
 import io.agentscope.durable.SessionBackend;
 import io.agentscope.extensions.durable.jdbc.DurableUserApiTest;
 import java.net.InetSocketAddress;
 import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
 
 class PublicHttpUserApiTest extends DurableUserApiTest {
     private final List<HttpServer> servers = new ArrayList<>();
     private final List<DurableRuntime> hosts = new ArrayList<>();
     private final ExecutorService requests = Executors.newCachedThreadPool();
+
+    @Test
+    void submitHeaderAndRequestIdShareOneTurnWithinAThread() throws Exception {
+        var accepted = submit("main", "hello", null, "order-12345");
+        assertEquals(200, accepted.statusCode());
+        var receipt = DurableJson.parse(accepted.body()).path("result");
+        assertEquals("order-12345", receipt.path("requestId").asText());
+        String turnId = receipt.path("turnId").asText();
+        var turn = session.getTurn(turnId);
+        assertEquals(TurnStatus.QUEUED, turn.status().status());
+
+        var duplicate = submit("main", "hello", "order-12345", "order-12345");
+        assertEquals(200, duplicate.statusCode());
+        assertEquals(receipt, DurableJson.parse(duplicate.body()).path("result"));
+        assertEquals(turnId, session.submit("order-12345", "hello").turnId());
+        assertEquals(409, submit("main", "changed", null, "order-12345").statusCode());
+
+        turn.cancel("cancel-order");
+        assertEquals(accepted.body(), submit("main", "hello", null, "order-12345").body());
+        assertEquals(TurnStatus.CANCELLED, turn.result().status());
+        assertEquals(1, session.mainThread().history(null, 10).items().size());
+        assertEquals(
+                1,
+                session.mainThread().listEvents(null, 10).events().stream()
+                        .filter(event -> "turn.queued".equals(event.type()))
+                        .count());
+
+        session.createThread("other", "agent");
+        var other = submit("other", "hello", null, "order-12345");
+        assertEquals(200, other.statusCode());
+        assertNotEquals(turnId, DurableJson.parse(other.body()).at("/result/turnId").asText());
+    }
+
+    private HttpResponse<String> submit(
+            String threadId, String input, String requestId, String... keys) throws Exception {
+        var payload =
+                (ObjectNode)
+                        DurableJson.value(
+                                Map.of(
+                                        "session",
+                                        key,
+                                        "threadId",
+                                        threadId,
+                                        "input",
+                                        Input.text(input)));
+        if (requestId != null) payload.put("requestId", requestId);
+        var body =
+                DurableJson.value(
+                        Map.of(
+                                "version",
+                                DurableHttp.VERSION,
+                                "operation",
+                                "submit",
+                                "payload",
+                                payload));
+        var request =
+                HttpRequest.newBuilder(endpoint(servers.get(0)))
+                        .timeout(Duration.ofSeconds(5))
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(body.toString()));
+        for (String key : keys) request.header("Idempotency-Key", key);
+        return HttpClient.newHttpClient()
+                .send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static URI endpoint(HttpServer server) {
+        return URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/api");
+    }
 
     @Override
     protected DurableRuntime connect(SessionBackend backend) {
@@ -47,12 +126,7 @@ class PublicHttpUserApiTest extends DurableUserApiTest {
             server.start();
             servers.add(server);
             return DurableRuntime.builder()
-                    .transport(
-                            new DurableHttp(
-                                    URI.create(
-                                            "http://127.0.0.1:"
-                                                    + server.getAddress().getPort()
-                                                    + "/api")))
+                    .transport(new DurableHttp(endpoint(server)))
                     .pollInterval(Duration.ofMillis(10))
                     .build();
         } catch (Exception e) {

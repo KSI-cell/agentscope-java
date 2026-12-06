@@ -18,7 +18,6 @@ package io.agentscope.extensions.durable.http;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import io.agentscope.durable.DurableJson;
-import io.agentscope.durable.DurableProtocol;
 import io.agentscope.durable.DurableRuntime;
 import io.agentscope.durable.DurableTypes.SessionKey;
 import java.io.IOException;
@@ -45,8 +44,7 @@ public final class DurableRuntimeHandler implements HttpHandler {
     public void handle(HttpExchange exchange) throws IOException {
         try (exchange) {
             try {
-                var envelope = DurableHttp.request(exchange, DurableProtocol.Endpoint.USER);
-                var request = DurableJson.convert(envelope, DurableProtocol.Request.class);
+                var request = DurableHttp.userRequest(exchange);
                 var p = request.payload();
                 SessionKey key =
                         p.has("session")
